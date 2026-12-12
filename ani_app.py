@@ -1,46 +1,25 @@
 
-import hashlib
-import html
 import json
-import re
-import sqlite3
-from pathlib import Path
-from datetime import datetime
-from urllib.parse import urlparse
-
 import streamlit as st
 import streamlit.components.v1 as components
-
-from pypdf import PdfReader
-from docx import Document
+from datetime import datetime
 
 from chatbot import generate_streaming_response
-
-from memory import (
-    init_db,
+from ani_auth import render_auth_gate, sign_out
+from supabase_chat import (
     create_conversation,
     list_conversations,
-    save_message,
     load_messages,
+    save_message,
     clear_conversation,
     delete_all_history,
-)
-
-from document_engine import (
-    init_document_db,
-    add_document,
-    search_documents,
-    list_documents,
-    delete_document,
+    rename_conversation,
 )
 
 
 # ==========================================================
-# ANI ✦ PREMIUM EDITION
+# PAGE CONFIG
 # ==========================================================
-
-BASE_DIR = Path(__file__).resolve().parent
-CHAT_DB = BASE_DIR / "chatbot_memory.db"
 
 st.set_page_config(
     page_title="ANI ✦",
@@ -49,8 +28,13 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-init_db()
-init_document_db()
+# Authentication gate: no chat data is loaded before login.
+auth = render_auth_gate()
+
+if auth is None:
+    st.stop()
+
+supabase, user_id = auth
 
 
 # ==========================================================
@@ -64,9 +48,7 @@ DEFAULTS = {
     "temperature": 0.7,
     "max_tokens": 1500,
     "editing_index": None,
-    "sources": [],
     "tool_events": [],
-    "processed_uploads": set(),
     "last_error": None,
 }
 
@@ -76,36 +58,16 @@ for key, value in DEFAULTS.items():
 
 
 # ==========================================================
-# DATABASE HELPERS
+# CHAT HELPERS
 # ==========================================================
 
-def db_connection():
-    connection = sqlite3.connect(CHAT_DB)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
-def rename_conversation(conversation_id, title):
-    title = title.strip()[:60]
-
-    if not title:
-        return
-
-    with db_connection() as connection:
-        connection.execute(
-            "UPDATE conversations SET title = ? WHERE id = ?",
-            (title, conversation_id),
-        )
-
-
 def create_new_chat():
-    cid = create_conversation()
+    cid = create_conversation(supabase, user_id)
 
     st.session_state.conversation_id = cid
     st.session_state.messages = []
     st.session_state.pending_generation = False
     st.session_state.editing_index = None
-    st.session_state.sources = []
     st.session_state.tool_events = []
     st.session_state.last_error = None
 
@@ -114,10 +76,11 @@ def create_new_chat():
 
 def open_chat(cid):
     st.session_state.conversation_id = cid
-    st.session_state.messages = load_messages(cid)
+    st.session_state.messages = load_messages(
+        supabase, user_id, cid
+    )
     st.session_state.pending_generation = False
     st.session_state.editing_index = None
-    st.session_state.sources = []
     st.session_state.tool_events = []
     st.session_state.last_error = None
 
@@ -126,7 +89,9 @@ def open_chat(cid):
 
 def ensure_chat():
     if not st.session_state.conversation_id:
-        st.session_state.conversation_id = create_conversation()
+        st.session_state.conversation_id = create_conversation(
+            supabase, user_id
+        )
 
 
 def save_all_messages():
@@ -135,518 +100,19 @@ def save_all_messages():
     if not cid:
         return
 
-    clear_conversation(cid)
+    clear_conversation(supabase, user_id, cid)
 
     for message in st.session_state.messages:
         save_message(
+            supabase,
+            user_id,
             message["role"],
             message["content"],
             cid,
         )
 
 
-# ==========================================================
-# SMART MESSAGE DETECTION
-# ==========================================================
-
-def is_simple_chat(message):
-    """
-    Detect greetings and casual messages.
-    These messages do not need document retrieval.
-    """
-
-    text = message.lower().strip()
-    text = re.sub(r"[^\w\s]", "", text)
-    text = re.sub(r"\s+", " ", text)
-
-    simple_messages = {
-        "hi",
-        "hii",
-        "hiii",
-        "hiiii",
-        "hello",
-        "helloo",
-        "hey",
-        "heyy",
-        "heyyy",
-        "hlo",
-        "hloo",
-        "hlooo",
-        "good morning",
-        "good afternoon",
-        "good evening",
-        "good night",
-        "how are you",
-        "how are u",
-        "how are you doing",
-        "whats up",
-        "what is up",
-        "thank you",
-        "thanks",
-        "thx",
-        "bye",
-        "goodbye",
-        "see you",
-        "see ya",
-        "who are you",
-        "what is your name",
-        "nice to meet you",
-    }
-
-    return text in simple_messages
-
-
-# ==========================================================
-# REAL CLIPBOARD COPY
-# ==========================================================
-
-def render_copy_button(content, button_id):
-
-    safe_content = json.dumps(
-        str(content),
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
-
-    safe_id = re.sub(
-        r"[^a-zA-Z0-9_-]",
-        "",
-        str(button_id),
-    )
-
-    component_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <style>
-        * {{
-            box-sizing: border-box;
-        }}
-
-        body {{
-            margin: 0;
-            padding: 2px 0;
-            background: transparent;
-            font-family: Arial, sans-serif;
-        }}
-
-        .copy-button {{
-            height: 36px;
-            padding: 0 15px;
-            border-radius: 10px;
-            border: 1px solid rgba(155,123,255,.35);
-            background: #151e35;
-            color: #e8eaff;
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all .2s ease;
-        }}
-
-        .copy-button:hover {{
-            background: #292044;
-            border-color: #9b7bff;
-            color: white;
-        }}
-
-        .copy-status {{
-            margin-left: 8px;
-            font-size: 12px;
-            color: #a995ff;
-        }}
-    </style>
-    </head>
-
-    <body>
-        <button
-            id="copy_{safe_id}"
-            class="copy-button"
-            type="button"
-        >
-            Copy
-        </button>
-
-        <span
-            id="status_{safe_id}"
-            class="copy-status"
-            aria-live="polite"
-        ></span>
-
-        <script>
-            const copyText = {safe_content};
-
-            const copyButton = document.getElementById(
-                "copy_{safe_id}"
-            );
-
-            const status = document.getElementById(
-                "status_{safe_id}"
-            );
-
-            copyButton.addEventListener("click", async function() {{
-
-                status.textContent = "";
-
-                try {{
-
-                    if (
-                        navigator.clipboard &&
-                        window.isSecureContext
-                    ) {{
-                        await navigator.clipboard.writeText(copyText);
-                        status.textContent = "Copied!";
-                        return;
-                    }}
-
-                    throw new Error("Clipboard API unavailable");
-
-                }} catch (error) {{
-
-                    try {{
-
-                        const textarea = document.createElement("textarea");
-
-                        textarea.value = copyText;
-                        textarea.setAttribute("readonly", "");
-
-                        textarea.style.position = "fixed";
-                        textarea.style.left = "-9999px";
-                        textarea.style.top = "0";
-
-                        document.body.appendChild(textarea);
-
-                        textarea.focus();
-                        textarea.select();
-
-                        textarea.setSelectionRange(
-                            0,
-                            textarea.value.length
-                        );
-
-                        const copied = document.execCommand("copy");
-
-                        document.body.removeChild(textarea);
-
-                        status.textContent = copied
-                            ? "Copied!"
-                            : "Copy blocked by browser";
-
-                    }} catch (fallbackError) {{
-                        status.textContent = "Copy unavailable";
-                    }}
-                }}
-            }});
-        </script>
-    </body>
-    </html>
-    """
-
-    components.html(
-        component_html,
-        height=45,
-        scrolling=False,
-    )
-
-
-# ==========================================================
-# WEB SOURCE RENDERING
-# ==========================================================
-
-def valid_http_url(url):
-
-    try:
-        parsed = urlparse(url.strip())
-
-        return (
-            parsed.scheme in ("http", "https")
-            and bool(parsed.netloc)
-        )
-
-    except Exception:
-        return False
-
-
-def render_ani_response(response):
-
-    if not response:
-        return
-
-    lines = response.splitlines()
-
-    source_heading_pattern = re.compile(
-        r"^\s*(?:#{1,3}\s*)?(?:\*\*)?sources(?:\*\*)?\s*:?\s*$",
-        re.IGNORECASE,
-    )
-
-    markdown_link_pattern = re.compile(
-        r"\[([^\]]+)\]\((https?://[^)\s]+)\)"
-    )
-
-    raw_url_pattern = re.compile(
-        r"(?:URL:\s*)?(https?://[^\s<>\])]+)"
-    )
-
-    main_lines = []
-    source_lines = []
-    inside_sources = False
-
-    for line in lines:
-
-        if source_heading_pattern.match(line.strip()):
-            inside_sources = True
-            continue
-
-        if inside_sources and re.match(
-            r"^\s*#{1,3}\s+\S",
-            line,
-        ):
-            inside_sources = False
-
-        if inside_sources:
-            source_lines.append(line)
-        else:
-            main_lines.append(line)
-
-    if not source_lines:
-        st.markdown(response)
-        return
-
-    main_response = "\n".join(main_lines).strip()
-
-    if main_response:
-        st.markdown(main_response)
-
-    collected_sources = []
-    seen_urls = set()
-
-    for line in source_lines:
-
-        markdown_matches = markdown_link_pattern.findall(line)
-
-        if markdown_matches:
-
-            for title, url in markdown_matches:
-
-                url = url.rstrip(".,;")
-
-                if valid_http_url(url) and url not in seen_urls:
-                    collected_sources.append(
-                        (title.strip(), url)
-                    )
-                    seen_urls.add(url)
-
-            continue
-
-        raw_matches = raw_url_pattern.findall(line)
-
-        for url in raw_matches:
-
-            url = url.rstrip(".,;")
-
-            if valid_http_url(url) and url not in seen_urls:
-                collected_sources.append(
-                    (
-                        f"Source {len(collected_sources) + 1}",
-                        url,
-                    )
-                )
-                seen_urls.add(url)
-
-    if collected_sources:
-
-        st.markdown("---")
-        st.markdown("**Sources**")
-
-        for index, (title, url) in enumerate(
-            collected_sources,
-            start=1,
-        ):
-
-            st.markdown(
-                f'<div class="source-card">'
-                f'<strong>{index}. {html.escape(title)}</strong><br>'
-                f'<a href="{html.escape(url, quote=True)}" '
-                f'target="_blank" rel="noopener noreferrer">'
-                f'{html.escape(url)}</a>'
-                f'</div>',
-                unsafe_allow_html=True,
-            )
-
-    else:
-
-        st.caption(
-            "No clickable source URLs were included in this answer."
-        )
-
-
-# ==========================================================
-# DOCUMENT PROCESSING
-# ==========================================================
-
-def extract_document(uploaded_file):
-
-    extension = Path(uploaded_file.name).suffix.lower()
-    pages = []
-
-    if extension == ".pdf":
-
-        reader = PdfReader(uploaded_file)
-
-        for page_number, page in enumerate(
-            reader.pages,
-            start=1,
-        ):
-
-            content = page.extract_text() or ""
-
-            if content.strip():
-
-                pages.append({
-                    "page": page_number,
-                    "text": content,
-                })
-
-    elif extension == ".docx":
-
-        document = Document(uploaded_file)
-
-        content = "\n".join(
-            paragraph.text
-            for paragraph in document.paragraphs
-            if paragraph.text.strip()
-        )
-
-        if content.strip():
-
-            pages.append({
-                "page": None,
-                "text": content,
-            })
-
-    elif extension == ".txt":
-
-        raw = uploaded_file.getvalue()
-
-        try:
-            content = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            content = raw.decode("latin-1")
-
-        if content.strip():
-
-            pages.append({
-                "page": None,
-                "text": content,
-            })
-
-    else:
-
-        raise ValueError(
-            "Unsupported document format."
-        )
-
-    if not pages:
-
-        raise ValueError(
-            "No readable text found in this document."
-        )
-
-    return pages
-
-
-def process_document(uploaded_file):
-
-    signature = hashlib.sha256(
-        uploaded_file.getvalue()
-    ).hexdigest()
-
-    if signature in st.session_state.processed_uploads:
-
-        return "Already processed in this session."
-
-    pages = extract_document(uploaded_file)
-
-    result = add_document(
-        uploaded_file.name,
-        pages,
-    )
-
-    st.session_state.processed_uploads.add(signature)
-
-    if result["status"] == "duplicate":
-
-        return (
-            "This document already exists in your knowledge base."
-        )
-
-    return (
-        f"Successfully indexed {result['chunks']} chunks."
-    )
-
-
-# ==========================================================
-# FAST DOCUMENT RETRIEVAL
-# ==========================================================
-
-def retrieve_document_context(question, available_documents=None):
-    """
-    Retrieve document context only when necessary.
-
-    Greetings and casual messages skip semantic search.
-    Empty knowledge bases skip embedding generation.
-    Actual document questions retain semantic retrieval.
-    """
-
-    if not question or not question.strip():
-        return "", []
-
-    if is_simple_chat(question):
-        return "", []
-
-    if not available_documents:
-        return "", []
-
-    results = search_documents(
-        question,
-        limit=5,
-    )
-
-    relevant = [
-        item
-        for item in results
-        if item.get("score", 0) >= 0.25
-    ]
-
-    context = []
-
-    for index, item in enumerate(relevant, start=1):
-
-        filename = item.get(
-            "filename",
-            "Document",
-        )
-
-        page = item.get("page")
-        content = item.get("content", "")
-
-        page_text = (
-            f", page {page}"
-            if page is not None
-            else ""
-        )
-
-        context.append(
-            f"[Source {index}: {filename}{page_text}]\n{content}"
-        )
-
-    return "\n\n".join(context), relevant
-
-
-# ==========================================================
-# EXPORT HELPERS
-# ==========================================================
-
 def export_text(messages):
-
     output = [
         "ANI ✦ Conversation",
         "=" * 45,
@@ -654,7 +120,6 @@ def export_text(messages):
     ]
 
     for message in messages:
-
         output.append(message["role"].upper())
         output.append(message["content"])
         output.append("")
@@ -663,7 +128,6 @@ def export_text(messages):
 
 
 def export_json(messages):
-
     return json.dumps(
         {
             "application": "ANI ✦",
@@ -675,8 +139,53 @@ def export_json(messages):
     )
 
 
+def render_copy_button(content, button_id):
+    safe_content = json.dumps(
+        str(content),
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+
+    safe_id = "".join(
+        c for c in str(button_id)
+        if c.isalnum() or c in "_-"
+    )
+
+    components.html(
+        f"""
+        <button id="copy_{safe_id}"
+            style="
+                background:#151e35;
+                color:#e8eaff;
+                border:1px solid #514477;
+                border-radius:9px;
+                padding:7px 13px;
+                cursor:pointer;
+            ">
+            Copy
+        </button>
+        <span id="status_{safe_id}"
+            style="color:#a995ff;font-size:12px;margin-left:6px">
+        </span>
+        <script>
+        const text = {safe_content};
+        const btn = document.getElementById("copy_{safe_id}");
+        const status = document.getElementById("status_{safe_id}");
+        btn.addEventListener("click", async () => {{
+            try {{
+                await navigator.clipboard.writeText(text);
+                status.textContent = "Copied!";
+            }} catch (e) {{
+                status.textContent = "Copy unavailable";
+            }}
+        }});
+        </script>
+        """,
+        height=43,
+    )
+
+
 # ==========================================================
-# PREMIUM PURPLE + BLUE UI
+# PREMIUM ANI UI
 # ==========================================================
 
 st.markdown("""
@@ -684,336 +193,165 @@ st.markdown("""
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
 
 :root {
-    --ani-bg: #080b16;
-    --ani-panel: #10172a;
-    --ani-panel2: #151e35;
-    --ani-purple: #9b7bff;
-    --ani-blue: #69a8ff;
-    --ani-text: #edf0ff;
-    --ani-muted: #929dbb;
-    --ani-border: rgba(164,174,220,.14);
+    --ani-bg:#080b16;
+    --ani-purple:#9b7bff;
+    --ani-blue:#69a8ff;
+    --ani-text:#edf0ff;
+    --ani-muted:#929dbb;
+    --ani-border:rgba(164,174,220,.14);
 }
 
-html, body, [data-testid="stAppViewContainer"] {
+html,body,[data-testid="stAppViewContainer"] {
     background:
         radial-gradient(ellipse at 50% -15%,
-            rgba(111,75,205,.20), transparent 48%),
-        radial-gradient(ellipse at 100% 70%,
-            rgba(50,105,190,.08), transparent 40%),
-        var(--ani-bg) !important;
-    color: var(--ani-text) !important;
-    font-family: 'DM Sans', sans-serif !important;
+        rgba(111,75,205,.20),transparent 48%),
+        #080b16 !important;
+    color:var(--ani-text) !important;
+    font-family:'DM Sans',sans-serif !important;
 }
 
 [data-testid="stHeader"] {
-    background: transparent !important;
+    background:transparent !important;
 }
 
 [data-testid="stSidebar"] {
-    background: linear-gradient(180deg,#0e1426,#090d19) !important;
-    border-right: 1px solid var(--ani-border);
-}
-
-[data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.2rem;
+    background:linear-gradient(180deg,#0e1426,#090d19) !important;
+    border-right:1px solid var(--ani-border);
 }
 
 .block-container {
-    max-width: 1050px;
-    padding-top: 1.8rem;
-    padding-bottom: 7rem;
+    max-width:1050px;
+    padding-top:1.8rem;
+    padding-bottom:7rem;
 }
 
-h1, h2, h3, h4 {
-    color: var(--ani-text) !important;
-    font-family: 'Manrope',sans-serif !important;
-}
-
-p, li, label, [data-testid="stMarkdownContainer"] {
-    color: inherit;
+h1,h2,h3,h4 {
+    color:var(--ani-text) !important;
+    font-family:'Manrope',sans-serif !important;
 }
 
 .ani-brand {
-    text-align: center;
-    font-family: 'Manrope',sans-serif;
-    font-size: 39px;
-    font-weight: 800;
-    letter-spacing: -1.8px;
-    background: linear-gradient(
-        100deg,#ffffff 10%,#c5b1ff 55%,#81b6ff 100%
-    );
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    margin: 0 auto 2.2rem auto;
-    animation: brandAppear .9s ease both;
+    text-align:center;
+    font-family:'Manrope',sans-serif;
+    font-size:39px;
+    font-weight:800;
+    letter-spacing:-1.8px;
+    background:linear-gradient(100deg,#fff 10%,#c5b1ff 55%,#81b6ff);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+    margin-bottom:2.2rem;
 }
 
 .sidebar-brand {
-    font-family: 'Manrope',sans-serif;
-    font-size: 29px;
-    font-weight: 800;
-    letter-spacing: -1px;
-    background: linear-gradient(100deg,#fff,#bca5ff,#83b8ff);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+    font-family:'Manrope',sans-serif;
+    font-size:29px;
+    font-weight:800;
+    background:linear-gradient(100deg,#fff,#bca5ff,#83b8ff);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
 }
 
 .sidebar-caption {
-    color: var(--ani-muted);
-    font-size: 12px;
-    margin-top: 2px;
-    margin-bottom: 22px;
+    color:var(--ani-muted);
+    font-size:12px;
+    margin-bottom:20px;
 }
 
 .section-label {
-    color: #aeb9d8;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 1.7px;
-    text-transform: uppercase;
-    margin: 20px 0 10px 0;
+    color:#aeb9d8;
+    font-size:10px;
+    font-weight:700;
+    letter-spacing:1.7px;
+    text-transform:uppercase;
+    margin:20px 0 10px;
 }
 
 .welcome {
-    text-align: center;
-    padding: 3.7rem 0 2.5rem 0;
-    animation: welcomeAppear 1s ease both;
+    text-align:center;
+    padding:3.7rem 0 2.5rem;
 }
 
 .welcome-symbol {
-    display: inline-block;
-    font-size: 70px;
-    line-height: 1.1;
-    color: #bba4ff;
-    text-shadow:
-        0 0 14px rgba(155,123,255,.8),
-        0 0 35px rgba(120,85,255,.55),
-        0 0 70px rgba(100,130,255,.2);
-    animation: sparkleFloat 3s ease-in-out infinite;
-    margin-bottom: 22px;
+    font-size:70px;
+    color:#bba4ff;
+    text-shadow:0 0 30px rgba(155,123,255,.7);
 }
 
 .welcome-title {
-    font-family: 'Manrope',sans-serif;
-    font-size: clamp(28px,4vw,40px);
-    font-weight: 750;
-    letter-spacing: -1.3px;
-    color: #f2efff;
-    margin-bottom: 12px;
+    font-family:'Manrope',sans-serif;
+    font-size:clamp(28px,4vw,40px);
+    font-weight:750;
+    color:#f2efff;
+    margin-bottom:12px;
 }
 
 .welcome-caption {
-    color: var(--ani-muted);
-    font-size: 15px;
-}
-
-@keyframes sparkleFloat {
-    0%,100% {
-        transform: translateY(0) scale(1);
-        text-shadow: 0 0 15px rgba(155,123,255,.65),
-                     0 0 38px rgba(120,85,255,.35);
-    }
-    50% {
-        transform: translateY(-9px) scale(1.06);
-        text-shadow: 0 0 25px rgba(155,123,255,.95),
-                     0 0 60px rgba(105,145,255,.55);
-    }
-}
-
-@keyframes welcomeAppear {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes brandAppear {
-    from { opacity: 0; transform: translateY(-8px); }
-    to { opacity: 1; transform: translateY(0); }
+    color:var(--ani-muted);
+    font-size:15px;
 }
 
 div[data-testid="stChatMessage"] {
-    background: linear-gradient(
-        145deg,rgba(19,27,49,.94),rgba(13,20,37,.94)
-    ) !important;
-    border: 1px solid var(--ani-border) !important;
-    border-radius: 18px !important;
-    padding: 18px 21px !important;
-    margin-bottom: 16px !important;
-    box-shadow: 0 8px 26px rgba(0,0,0,.10);
-    animation: messageAppear .35s ease both;
-}
-
-@keyframes messageAppear {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+    background:linear-gradient(145deg,rgba(19,27,49,.94),rgba(13,20,37,.94)) !important;
+    border:1px solid var(--ani-border) !important;
+    border-radius:18px !important;
+    padding:18px 21px !important;
+    margin-bottom:16px !important;
 }
 
 [data-testid="stChatInput"] {
-    background: #11182a !important;
-    border: 1px solid rgba(155,123,255,.55) !important;
-    border-radius: 18px !important;
-    box-shadow: 0 0 24px rgba(115,82,220,.13) !important;
-    transition: border .2s ease, box-shadow .2s ease !important;
-}
-
-[data-testid="stChatInput"]:focus-within {
-    border: 1px solid #9b7bff !important;
-    box-shadow:
-        0 0 0 1px rgba(155,123,255,.22),
-        0 0 28px rgba(105,145,255,.22) !important;
+    background:#11182a !important;
+    border:1px solid rgba(155,123,255,.55) !important;
+    border-radius:18px !important;
 }
 
 [data-testid="stChatInput"] textarea {
-    color: #edf0ff !important;
-    caret-color: #a98bff !important;
+    color:#edf0ff !important;
 }
 
-[data-testid="stChatInput"] textarea::placeholder {
-    color: #8995b5 !important;
+.stButton > button,.stDownloadButton > button {
+    background:linear-gradient(120deg,#141c32,#11192d) !important;
+    color:#e8eaff !important;
+    border:1px solid var(--ani-border) !important;
+    border-radius:11px !important;
 }
 
-[data-testid="stChatInputSubmitButton"] {
-    background: linear-gradient(135deg,#8d68f5,#527fe8) !important;
-    color: white !important;
-    border: none !important;
-    border-radius: 12px !important;
-    transition: all .2s ease !important;
-}
-
-[data-testid="stChatInputSubmitButton"]:hover {
-    background: linear-gradient(135deg,#a184ff,#6b9eff) !important;
-    box-shadow: 0 0 18px rgba(140,110,255,.45) !important;
-    transform: scale(1.04);
-}
-
-[data-testid="stChatInputSubmitButton"] svg {
-    fill: white !important;
-    color: white !important;
-    stroke: white !important;
-}
-
-.stButton > button,
-.stDownloadButton > button {
-    background: linear-gradient(
-        120deg,rgba(20,28,50,.95),rgba(17,25,45,.95)
-    ) !important;
-    color: #e8eaff !important;
-    border: 1px solid var(--ani-border) !important;
-    border-radius: 11px !important;
-    transition: all .2s ease !important;
-}
-
-.stButton > button:hover,
-.stDownloadButton > button:hover {
-    border-color: rgba(155,123,255,.75) !important;
-    color: white !important;
-    background: linear-gradient(
-        120deg,rgba(95,67,170,.28),rgba(53,100,175,.22)
-    ) !important;
-    box-shadow: 0 0 15px rgba(130,100,255,.12);
-}
-
-.stButton > button:focus,
-.stDownloadButton > button:focus {
-    box-shadow: 0 0 0 2px rgba(155,123,255,.28) !important;
+.stButton > button:hover,.stDownloadButton > button:hover {
+    border-color:rgba(155,123,255,.75) !important;
+    color:white !important;
 }
 
 div[data-testid="stTextInput"] input,
-div[data-testid="stTextArea"] textarea,
-div[data-testid="stSelectbox"] div[data-baseweb="select"] {
-    background: #11182a !important;
-    color: #edf0ff !important;
-    border-color: rgba(155,123,255,.28) !important;
-    border-radius: 10px !important;
-}
-
-div[data-testid="stTextInput"] input:focus,
-div[data-testid="stTextArea"] textarea:focus {
-    border-color: #9b7bff !important;
-    box-shadow: 0 0 0 1px rgba(155,123,255,.2) !important;
-}
-
-div[data-testid="stSlider"] [data-baseweb="slider"] div[role="slider"] {
-    background: #a58aff !important;
-    border-color: #a58aff !important;
-}
-
-[data-testid="stFileUploader"] {
-    background: rgba(16,23,42,.55) !important;
-    border: 1px dashed rgba(155,123,255,.45) !important;
-    border-radius: 13px !important;
+div[data-testid="stTextArea"] textarea {
+    background:#11182a !important;
+    color:#edf0ff !important;
+    border-color:rgba(155,123,255,.28) !important;
+    border-radius:10px !important;
 }
 
 [data-testid="stExpander"] {
-    border: 1px solid var(--ani-border) !important;
-    border-radius: 12px !important;
-    background: rgba(16,23,42,.4) !important;
-}
-
-.source-card {
-    background: rgba(20,28,50,.8);
-    border: 1px solid var(--ani-border);
-    border-radius: 12px;
-    padding: 13px 15px;
-    margin: 9px 0;
-    color: #e1e7ff;
-    font-size: 13px;
-    overflow-wrap: anywhere;
-    transition: border .2s ease, transform .2s ease;
-}
-
-.source-card:hover {
-    border-color: rgba(155,123,255,.48);
-    transform: translateY(-1px);
-}
-
-.source-card a {
-    color: #a995ff !important;
-    text-decoration: none !important;
-}
-
-.source-card a:hover {
-    color: #83b8ff !important;
-    text-decoration: underline !important;
-}
-
-.source-meta {
-    color: #929dbb;
-    font-size: 11px;
-    margin-top: 5px;
+    border:1px solid var(--ani-border) !important;
+    border-radius:12px !important;
+    background:rgba(16,23,42,.4) !important;
 }
 
 hr {
-    border-color: var(--ani-border) !important;
+    border-color:var(--ani-border) !important;
 }
 
-footer, #MainMenu {
-    visibility: hidden;
+footer,#MainMenu {
+    visibility:hidden;
 }
 
-[data-testid="stStatusWidget"] {
-    background: #151e35 !important;
-}
-
-.stAlert {
-    border-radius: 12px !important;
-}
-
-@media (max-width: 768px) {
+@media(max-width:768px) {
     .block-container {
-        padding-left: 1rem;
-        padding-right: 1rem;
+        padding-left:1rem;
+        padding-right:1rem;
     }
-
     .ani-brand {
-        font-size: 32px;
+        font-size:32px;
     }
-
     .welcome {
-        padding-top: 2.5rem;
-    }
-
-    .welcome-symbol {
-        font-size: 58px;
+        padding-top:2.5rem;
     }
 }
 </style>
@@ -1036,6 +374,18 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
+    account_email = st.session_state.get(
+        "supabase_email", ""
+    )
+
+    if account_email:
+        st.caption(f"Signed in as {account_email}")
+
+    if st.button("Log out", use_container_width=True):
+        sign_out()
+
+    st.divider()
+
     if st.button(
         "＋  New conversation",
         use_container_width=True,
@@ -1053,26 +403,23 @@ with st.sidebar:
         label_visibility="collapsed",
     )
 
-    conversations = list_conversations()
+    conversations = list_conversations(
+        supabase, user_id
+    )
 
     if search.strip():
-
         query = search.strip().lower()
         filtered = []
 
         for conversation in conversations:
-
-            title = conversation.get(
-                "title",
-                "",
-            ).lower()
+            title = conversation.get("title", "").lower()
 
             if query in title:
                 filtered.append(conversation)
                 continue
 
             old_messages = load_messages(
-                conversation["id"]
+                supabase, user_id, conversation["id"]
             )
 
             if any(
@@ -1087,7 +434,6 @@ with st.sidebar:
         st.caption("No conversations found.")
 
     for conversation in conversations:
-
         cid = conversation["id"]
         title = conversation.get("title") or "New Chat"
 
@@ -1097,84 +443,6 @@ with st.sidebar:
             use_container_width=True,
         ):
             open_chat(cid)
-
-    st.divider()
-
-    st.markdown(
-        '<div class="section-label">Knowledge base</div>',
-        unsafe_allow_html=True,
-    )
-
-    uploads = st.file_uploader(
-        "Upload documents",
-        type=["pdf", "docx", "txt"],
-        accept_multiple_files=True,
-        help="Upload files to use them in document-based conversations.",
-    )
-
-    if uploads:
-
-        for uploaded_file in uploads:
-
-            try:
-
-                with st.spinner(
-                    f"Processing {uploaded_file.name}..."
-                ):
-
-                    result = process_document(
-                        uploaded_file
-                    )
-
-                st.success(
-                    f"{uploaded_file.name}: {result}"
-                )
-
-            except Exception as error:
-
-                st.error(
-                    f"Could not process {uploaded_file.name}."
-                )
-
-                with st.expander("Technical details"):
-                    st.code(str(error))
-
-    # Load the document list once per Streamlit run.
-    # The same list is reused during response generation.
-    documents = list_documents()
-
-    if documents:
-
-        with st.expander(
-            f"Stored documents ({len(documents)})"
-        ):
-
-            for document in documents:
-
-                left, right = st.columns([5, 1])
-
-                with left:
-
-                    st.caption(
-                        document["filename"]
-                    )
-
-                    st.caption(
-                        f'{document["chunk_count"]} searchable chunks'
-                    )
-
-                with right:
-
-                    if st.button(
-                        "×",
-                        key=f"remove_document_{document['id']}",
-                    ):
-
-                        delete_document(
-                            document["id"]
-                        )
-
-                        st.rerun()
 
     st.divider()
 
@@ -1212,12 +480,9 @@ with st.sidebar:
     )
 
     if st.session_state.messages:
-
         st.download_button(
             "↓  Export TXT",
-            data=export_text(
-                st.session_state.messages
-            ),
+            data=export_text(st.session_state.messages),
             file_name="ANI_conversation.txt",
             mime="text/plain",
             use_container_width=True,
@@ -1225,9 +490,7 @@ with st.sidebar:
 
         st.download_button(
             "↓  Export JSON",
-            data=export_json(
-                st.session_state.messages
-            ),
+            data=export_json(st.session_state.messages),
             file_name="ANI_conversation.json",
             mime="application/json",
             use_container_width=True,
@@ -1237,37 +500,31 @@ with st.sidebar:
         "Clear current conversation",
         use_container_width=True,
     ):
-
         if st.session_state.conversation_id:
-
             clear_conversation(
-                st.session_state.conversation_id
+                supabase,
+                user_id,
+                st.session_state.conversation_id,
             )
 
         st.session_state.messages = []
-        st.session_state.sources = []
         st.session_state.pending_generation = False
         st.session_state.tool_events = []
         st.session_state.last_error = None
-
         st.rerun()
 
     with st.expander("History management"):
-
         if st.button(
             "Delete all chat history",
             use_container_width=True,
         ):
-
-            delete_all_history()
+            delete_all_history(supabase, user_id)
 
             st.session_state.conversation_id = None
             st.session_state.messages = []
             st.session_state.pending_generation = False
-            st.session_state.sources = []
             st.session_state.tool_events = []
             st.session_state.last_error = None
-
             st.rerun()
 
 
@@ -1281,7 +538,6 @@ st.markdown(
 )
 
 if not st.session_state.messages:
-
     st.markdown("""
     <div class="welcome">
         <div class="welcome-symbol">✦</div>
@@ -1297,91 +553,46 @@ if not st.session_state.messages:
 # DISPLAY CHAT
 # ==========================================================
 
-for index, message in enumerate(
-    st.session_state.messages
-):
+for index, message in enumerate(st.session_state.messages):
 
     role = message["role"]
     content = message["content"]
 
     with st.chat_message(role):
-
-        if role == "assistant":
-            render_ani_response(content)
-        else:
-            st.markdown(content)
+        st.markdown(content)
 
         if role == "user":
-
-            edit_col, copy_col, empty_col = st.columns(
-                [1, 1, 8]
-            )
+            edit_col, copy_col, empty_col = st.columns([1, 1, 8])
 
             with edit_col:
-
-                if st.button(
-                    "Edit",
-                    key=f"edit_{index}",
-                ):
-
+                if st.button("Edit", key=f"edit_{index}"):
                     st.session_state.editing_index = index
                     st.rerun()
 
             with copy_col:
-
-                render_copy_button(
-                    content,
-                    f"user_{index}",
-                )
+                render_copy_button(content, f"user_{index}")
 
         elif role == "assistant":
-
-            (
-                copy_col,
-                regenerate_col,
-                delete_col,
-                empty_col,
-            ) = st.columns(
-                [1.2, 1.5, 1, 6.3]
+            copy_col, regenerate_col, delete_col, empty_col = (
+                st.columns([1.2, 1.5, 1, 6.3])
             )
 
             with copy_col:
-
-                render_copy_button(
-                    content,
-                    f"assistant_{index}",
-                )
+                render_copy_button(content, f"assistant_{index}")
 
             with regenerate_col:
-
                 if index == len(st.session_state.messages) - 1:
-
-                    if st.button(
-                        "Regenerate",
-                        key=f"regenerate_{index}",
-                    ):
-
+                    if st.button("Regenerate", key=f"regenerate_{index}"):
                         st.session_state.messages.pop()
-
                         save_all_messages()
-
-                        st.session_state.sources = []
                         st.session_state.pending_generation = True
                         st.session_state.last_error = None
-
                         st.rerun()
 
             with delete_col:
-
-                if st.button(
-                    "Delete",
-                    key=f"delete_{index}",
-                ):
-
+                if st.button("Delete", key=f"delete_{index}"):
                     st.session_state.messages.pop(index)
-
                     save_all_messages()
-
                     st.rerun()
 
 
@@ -1408,15 +619,12 @@ if st.session_state.editing_index is not None:
         save_col, cancel_col = st.columns(2)
 
         with save_col:
-
             if st.button(
                 "Save and regenerate",
                 type="primary",
                 use_container_width=True,
             ):
-
                 if updated_text.strip():
-
                     updated_messages = (
                         st.session_state.messages[:edit_index]
                     )
@@ -1427,31 +635,18 @@ if st.session_state.editing_index is not None:
                     })
 
                     st.session_state.messages = updated_messages
-
                     save_all_messages()
 
-                    st.session_state.sources = []
                     st.session_state.editing_index = None
                     st.session_state.pending_generation = True
                     st.session_state.last_error = None
-
                     st.rerun()
-
                 else:
-
-                    st.warning(
-                        "Message cannot be empty."
-                    )
+                    st.warning("Message cannot be empty.")
 
         with cancel_col:
-
-            if st.button(
-                "Cancel",
-                use_container_width=True,
-            ):
-
+            if st.button("Cancel", use_container_width=True):
                 st.session_state.editing_index = None
-
                 st.rerun()
 
 
@@ -1470,25 +665,21 @@ if prompt and prompt.strip():
 
     clean_prompt = prompt.strip()
 
-    user_message = {
+    st.session_state.messages.append({
         "role": "user",
         "content": clean_prompt,
-    }
-
-    st.session_state.messages.append(
-        user_message
-    )
+    })
 
     save_message(
+        supabase,
+        user_id,
         "user",
         clean_prompt,
         st.session_state.conversation_id,
     )
 
     st.session_state.pending_generation = True
-    st.session_state.sources = []
     st.session_state.last_error = None
-
     st.rerun()
 
 
@@ -1507,9 +698,7 @@ if st.session_state.pending_generation:
     latest_question = next(
         (
             item["content"]
-            for item in reversed(
-                st.session_state.messages
-            )
+            for item in reversed(st.session_state.messages)
             if item["role"] == "user"
         ),
         None,
@@ -1518,7 +707,6 @@ if st.session_state.pending_generation:
     if latest_question:
 
         try:
-
             response_text = ""
 
             with st.chat_message("assistant"):
@@ -1528,19 +716,6 @@ if st.session_state.pending_generation:
                     expanded=False,
                 ) as thinking_status:
 
-                    # Skip retrieval for greetings.
-                    # Skip retrieval if the knowledge base is empty.
-                    # Search documents only when useful.
-
-                    document_context, matched_sources = (
-                        retrieve_document_context(
-                            latest_question,
-                            available_documents=documents,
-                        )
-                    )
-
-                    st.session_state.sources = matched_sources
-
                     generation_history = [
                         {
                             "role": item["role"],
@@ -1549,24 +724,9 @@ if st.session_state.pending_generation:
                         for item in st.session_state.messages
                     ]
 
-                    if document_context:
-
-                        generation_history[-1]["content"] += (
-                            "\n\n"
-                            "Use this retrieved document context when relevant. "
-                            "Mention the source filename and page in your answer. "
-                            "If the answer is not supported by the context, say so. "
-                            "Do not invent document information.\n\n"
-                            + document_context
-                        )
-
                     def handle_tool_event(event):
-
                         if isinstance(event, dict):
-
-                            st.session_state.tool_events.append(
-                                event
-                            )
+                            st.session_state.tool_events.append(event)
 
                     thinking_status.update(
                         label="ANI ✦ is generating...",
@@ -1583,20 +743,14 @@ if st.session_state.pending_generation:
                         on_tool_event=handle_tool_event,
                     )
 
-                    # Display each token as soon as it arrives.
-
                     for chunk in response_stream:
-
                         if chunk:
-
                             response_text += chunk
-
                             response_placeholder.markdown(
                                 response_text + "▌"
                             )
 
                     if not response_text.strip():
-
                         response_text = (
                             "I couldn't generate a response. "
                             "Please try again."
@@ -1610,22 +764,16 @@ if st.session_state.pending_generation:
                         expanded=False,
                     )
 
-                render_ani_response(
-                    response_text
-                )
+                st.markdown(response_text)
 
-            # Save assistant response.
-
-            assistant_message = {
+            st.session_state.messages.append({
                 "role": "assistant",
                 "content": response_text,
-            }
-
-            st.session_state.messages.append(
-                assistant_message
-            )
+            })
 
             save_message(
+                supabase,
+                user_id,
                 "assistant",
                 response_text,
                 st.session_state.conversation_id,
@@ -1649,6 +797,8 @@ if st.session_state.pending_generation:
             })
 
             save_message(
+                supabase,
+                user_id,
                 "assistant",
                 friendly_message,
                 st.session_state.conversation_id,
@@ -1662,13 +812,8 @@ if st.session_state.pending_generation:
 # ==========================================================
 
 if st.session_state.last_error:
-
     with st.expander("Troubleshooting details"):
-
-        st.caption(
-            "Technical error information for debugging:"
-        )
-
+        st.caption("Technical error information:")
         st.code(
             st.session_state.last_error,
             language="text",
@@ -1676,58 +821,12 @@ if st.session_state.last_error:
 
 
 # ==========================================================
-# DOCUMENT SOURCES
-# ==========================================================
-
-if st.session_state.sources:
-
-    with st.expander(
-        f"Document sources ({len(st.session_state.sources)})"
-    ):
-
-        for source in st.session_state.sources:
-
-            filename = html.escape(
-                source.get("filename", "Document")
-            )
-
-            page = source.get("page")
-            score = source.get("score", 0)
-
-            content = html.escape(
-                source.get("content", "")[:650]
-            )
-
-            page_label = (
-                f"Page {page}"
-                if page is not None
-                else "Document"
-            )
-
-            st.markdown(
-                f"""
-                <div class="source-card">
-                    <strong>{filename}</strong>
-                    <div class="source-meta">
-                        {page_label} · Relevance {score:.2f}
-                    </div>
-                    <p>{content}</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-
-# ==========================================================
 # AGENT TOOL ACTIVITY
 # ==========================================================
 
 if st.session_state.tool_events:
-
     with st.expander("ANI agent activity"):
-
         for event in st.session_state.tool_events:
-
             st.caption(
                 f"ANI · {event.get('tool', 'Tool')} · "
                 f"{event.get('type', event.get('phase', ''))}"
