@@ -92,10 +92,7 @@ AVAILABLE_ANI_TOOLS = {
 # =========================================================
 
 def get_current_datetime():
-    """
-    Return the current date and time in India Standard Time.
-    This does not depend on the hosting server timezone.
-    """
+    """Return current date and time in India Standard Time."""
 
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
 
@@ -109,8 +106,7 @@ def get_current_datetime():
     }
 
 
-# Override the imported datetime function.
-# This keeps the existing tool schema while ensuring IST output.
+# Ensure datetime tool always uses IST.
 AVAILABLE_ANI_TOOLS["get_current_datetime"] = get_current_datetime
 
 
@@ -119,35 +115,34 @@ AVAILABLE_ANI_TOOLS["get_current_datetime"] = get_current_datetime
 # =========================================================
 
 TIME_PATTERNS = [
-    "what time",
-    "what is the time",
-    "what's the time",
-    "what is today's time",
-    "what today's time",
-    "what today time",
-    "today time",
-    "time today",
-    "current time",
-    "time now",
-    "tell me the time",
-    "show me the time",
-    "what is the current time",
-    "what's the current time",
-    "what time is it",
-    "what is the time now",
-    "what's the time now",
-    "date today",
-    "today date",
-    "what date",
-    "what is today's date",
-    "what's today's date",
-    "current date",
-    "today's date",
-    "what day is it",
-    "what is today",
-    "which day is today",
-    "today's day"
+    r"\bwhat time is it\b",
+    r"\bwhat is the time\b",
+    r"\bwhats the time\b",
+    r"\bwhat is the current time\b",
+    r"\bwhats the current time\b",
+    r"\bcurrent time\b",
+    r"\btime right now\b",
+    r"\btime now\b",
+    r"\btell me the time\b",
+    r"\bshow me the time\b",
+    r"\bwhat today s time\b",
+    r"\bwhat is today s time\b",
+    r"\btodays time\b",
+    r"\btime in india\b",
 ]
+
+DATE_PATTERNS = [
+    r"\bwhat is today s date\b",
+    r"\bwhats today s date\b",
+    r"\btoday s date\b",
+    r"\bcurrent date\b",
+    r"\bdate today\b",
+    r"\bwhat date is it\b",
+    r"\bwhat day is it\b",
+    r"\bwhich day is today\b",
+    r"\btodays day\b",
+]
+
 
 CALCULATION_PATTERNS = [
     "calculate",
@@ -177,72 +172,72 @@ def normalize_text(text):
 
 
 def get_latest_user_message(history):
-    """Get the most recent user message."""
+    """Get the latest user message."""
 
     for message in reversed(history):
+
         if message.get("role") == "user":
-            return str(message.get("content", "")).strip()
+
+            content = message.get("content", "")
+
+            if isinstance(content, str):
+                return content.strip()
+
+            return ""
 
     return ""
 
 
 def is_time_request(text):
-    """Detect common current date and time questions."""
+    """
+    Detect explicit date/time questions only.
+
+    Avoid broad patterns that incorrectly classify
+    ordinary conversations as time requests.
+    """
 
     normalized = normalize_text(text)
 
-    if any(
-        normalize_text(pattern) in normalized
-        for pattern in TIME_PATTERNS
-    ):
-        return True
-
-    # Additional natural-language time patterns
-    extra_patterns = [
-        r"\bwhat\s+.*\btime\b",
-        r"\bcurrent\s+time\b",
-        r"\btime\s+right\s+now\b",
-        r"\btime\s+in\s+india\b",
-        r"\bwhat\s+.*\bdate\b",
-        r"\btoday\s+.*\bdate\b"
-    ]
+    patterns = TIME_PATTERNS + DATE_PATTERNS
 
     return any(
         re.search(pattern, normalized)
-        for pattern in extra_patterns
+        for pattern in patterns
     )
 
 
 def needs_tools(history):
-    """Detect whether the latest user message needs a tool."""
+    """Determine whether the latest message needs a tool."""
 
     latest_message = get_latest_user_message(history)
 
     if not latest_message:
         return False
 
-    text = latest_message.lower()
+    normalized = normalize_text(latest_message)
 
-    if is_time_request(text):
+    if is_time_request(latest_message):
         return True
 
     if any(
-        pattern in text
+        normalize_text(pattern) in normalized
         for pattern in CALCULATION_PATTERNS
     ):
         return True
 
-    has_numbers = bool(re.search(r"\d", text))
+    has_numbers = bool(
+        re.search(r"\d", latest_message)
+    )
 
     has_operator = bool(
-        re.search(r"[\+\*/%]|\d\s*-\s*\d", text)
+        re.search(r"[\+\*/%]|\d\s*-\s*\d", latest_message)
     )
 
     return has_numbers and has_operator
 
 
 def get_request_tools(history):
-    """Only provide tools when required."""
+    """Provide tools only when needed."""
 
     if needs_tools(history):
         return ANI_TOOLS
@@ -255,6 +250,7 @@ def get_request_tools(history):
 # =========================================================
 
 def build_messages(history):
+
     messages = [
         {
             "role": "system",
@@ -263,6 +259,7 @@ def build_messages(history):
     ]
 
     for message in history:
+
         role = message.get("role")
 
         if role not in ("user", "assistant"):
@@ -286,6 +283,7 @@ def build_messages(history):
 # =========================================================
 
 def notify_tool_event(callback, event):
+
     if callback is None:
         return
 
@@ -301,10 +299,7 @@ def notify_tool_event(callback, event):
 # =========================================================
 
 def generate_time_response(tool_callback=None):
-    """
-    Generate accurate IST response directly.
-    Avoids unnecessary model tool-selection delays.
-    """
+    """Generate an accurate India time response."""
 
     notify_tool_event(
         tool_callback,
@@ -346,6 +341,7 @@ def execute_tool(tool_name, arguments):
     function = AVAILABLE_ANI_TOOLS[tool_name]
 
     try:
+
         if isinstance(arguments, str):
             arguments = json.loads(arguments)
 
@@ -365,6 +361,7 @@ def execute_tool(tool_name, arguments):
         return str(result)
 
     except Exception as error:
+
         logger.exception(
             "Tool execution failed: %s",
             tool_name
@@ -384,7 +381,7 @@ def process_tool_calls(
     messages,
     tool_callback=None
 ):
-    """Execute model-requested tool calls and append results."""
+    """Execute model-requested tool calls."""
 
     tool_calls = (
         getattr(response_message, "tool_calls", None) or []
@@ -407,6 +404,7 @@ def process_tool_calls(
     })
 
     for call in tool_calls:
+
         tool_name = call.function.name
         arguments = call.function.arguments
 
@@ -450,6 +448,7 @@ def process_tool_calls(
 # =========================================================
 
 def friendly_error(error):
+
     error_text = str(error).lower()
 
     if "429" in error_text or "rate_limit" in error_text:
@@ -489,17 +488,16 @@ def generate_streaming_response(
     tool_callback=None,
     **kwargs
 ):
-    """
-    Generate streaming responses.
-    Supports conversational chat, calculator, and datetime.
-    """
+    """Generate streaming responses for ANI."""
 
     latest_message = get_latest_user_message(history)
 
-    # Handle time requests directly in India timezone.
+    # Explicit date/time requests only.
     if is_time_request(latest_message):
+
         try:
             yield generate_time_response(tool_callback)
+
         except Exception as error:
             logger.exception("Datetime response failed")
             yield friendly_error(error)
@@ -512,6 +510,7 @@ def generate_streaming_response(
     collected_content = []
 
     try:
+
         for iteration in range(2):
 
             request_args = {
@@ -574,7 +573,6 @@ def generate_streaming_response(
                                     tool_delta.function.arguments
                                 )
 
-            # No tool calls: response is complete.
             if not collected_tool_calls:
                 return
 
@@ -609,11 +607,11 @@ def generate_streaming_response(
         yield "I couldn't complete that request. Please try again."
 
     except Exception as error:
+
         logger.exception(
             "ANI streaming response failed"
         )
 
-        # Do not append an error after partial streamed content.
         if not collected_content:
             yield friendly_error(error)
 
@@ -629,14 +627,15 @@ def generate_agent_response(
     tool_callback=None,
     **kwargs
 ):
-    """Generate a complete response without streaming."""
+    """Generate a complete non-streaming response."""
 
     latest_message = get_latest_user_message(history)
 
-    # Accurate direct IST response for date/time requests.
     if is_time_request(latest_message):
+
         try:
             return generate_time_response(tool_callback)
+
         except Exception as error:
             logger.exception("Datetime response failed")
             return friendly_error(error)
@@ -645,6 +644,7 @@ def generate_agent_response(
     request_tools = get_request_tools(history)
 
     try:
+
         for iteration in range(2):
 
             request_args = {
@@ -679,6 +679,7 @@ def generate_agent_response(
         )
 
     except Exception as error:
+
         logger.exception("ANI response failed")
         return friendly_error(error)
 
@@ -707,18 +708,32 @@ def generate_response(
 
 if __name__ == "__main__":
 
+    test_messages = [
+        "Hii, how are you?",
+        "Tell me a joke",
+        "What today's time",
+        "What time is it?",
+        "What is today's date?",
+        "Calculate 125*48+250"
+    ]
+
+    print("\nANI ✦ Intent Detection Tests\n")
+
+    for message in test_messages:
+        print(
+            f"{message} -> "
+            f"{is_time_request(message)}"
+        )
+
+    print("\nANI ✦ Current Time Test\n")
+
     test_history = [
         {
             "role": "user",
-            "content": "what today's time"
+            "content": "What today's time"
         }
     ]
 
-    print("\nANI ✦:", end=" ", flush=True)
-
-    for part in generate_streaming_response(
-        test_history
-    ):
-        print(part, end="", flush=True)
-
-    print("\n")
+    print(
+        generate_time_response()
+    )
