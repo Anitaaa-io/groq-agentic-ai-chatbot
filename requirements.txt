@@ -1,0 +1,7 @@
+groq
+streamlit
+python-dotenv
+pypdf
+python-docx
+fastembed
+ddgs
