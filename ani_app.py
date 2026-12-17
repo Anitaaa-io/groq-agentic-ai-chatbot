@@ -16,11 +16,6 @@ from supabase_chat import (
     rename_conversation,
 )
 
-
-# ==========================================================
-# PAGE CONFIG
-# ==========================================================
-
 st.set_page_config(
     page_title="ANI ✦",
     page_icon="✦",
@@ -35,11 +30,6 @@ if auth is None:
     st.stop()
 
 supabase, user_id = auth
-
-
-# ==========================================================
-# SESSION STATE
-# ==========================================================
 
 DEFAULTS = {
     "conversation_id": None,
@@ -57,9 +47,6 @@ for key, value in DEFAULTS.items():
         st.session_state[key] = value
 
 
-# ==========================================================
-# CHAT HELPERS
-# ==========================================================
 
 def create_new_chat():
     cid = create_conversation(supabase, user_id)
@@ -183,10 +170,6 @@ def render_copy_button(content, button_id):
         height=43,
     )
 
-
-# ==========================================================
-# PREMIUM ANI UI
-# ==========================================================
 
 st.markdown("""
 <style>
@@ -358,10 +341,6 @@ footer,#MainMenu {
 """, unsafe_allow_html=True)
 
 
-# ==========================================================
-# SIDEBAR
-# ==========================================================
-
 with st.sidebar:
 
     st.markdown(
@@ -528,10 +507,6 @@ with st.sidebar:
             st.rerun()
 
 
-# ==========================================================
-# MAIN HEADER
-# ==========================================================
-
 st.markdown(
     '<div class="ani-brand">ANI ✦</div>',
     unsafe_allow_html=True,
@@ -548,10 +523,6 @@ if not st.session_state.messages:
     </div>
     """, unsafe_allow_html=True)
 
-
-# ==========================================================
-# DISPLAY CHAT
-# ==========================================================
 
 for index, message in enumerate(st.session_state.messages):
 
@@ -596,9 +567,6 @@ for index, message in enumerate(st.session_state.messages):
                     st.rerun()
 
 
-# ==========================================================
-# EDIT MESSAGE
-# ==========================================================
 
 if st.session_state.editing_index is not None:
 
@@ -650,10 +618,6 @@ if st.session_state.editing_index is not None:
                 st.rerun()
 
 
-# ==========================================================
-# CHAT INPUT
-# ==========================================================
-
 prompt = st.chat_input(
     "Message ANI...",
     key="ani_chat_input",
@@ -681,11 +645,6 @@ if prompt and prompt.strip():
     st.session_state.pending_generation = True
     st.session_state.last_error = None
     st.rerun()
-
-
-# ==========================================================
-# GROQ STREAMING RESPONSE
-# ==========================================================
 
 if st.session_state.pending_generation:
 
@@ -807,9 +766,6 @@ if st.session_state.pending_generation:
             st.rerun()
 
 
-# ==========================================================
-# ERROR DETAILS
-# ==========================================================
 
 if st.session_state.last_error:
     with st.expander("Troubleshooting details"):
@@ -820,9 +776,6 @@ if st.session_state.last_error:
         )
 
 
-# ==========================================================
-# AGENT TOOL ACTIVITY
-# ==========================================================
 
 if st.session_state.tool_events:
     with st.expander("ANI agent activity"):
@@ -832,10 +785,6 @@ if st.session_state.tool_events:
                 f"{event.get('type', event.get('phase', ''))}"
             )
 
-
-# ==========================================================
-# FOOTER
-# ==========================================================
 
 st.markdown("""
 <div style="
