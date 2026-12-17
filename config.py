@@ -6,11 +6,6 @@ from dotenv import load_dotenv
 # Load local environment variables
 load_dotenv()
 
-# --------------------------------------------------
-# GROQ API CONFIGURATION
-# Supports local .env and Streamlit Cloud Secrets
-# --------------------------------------------------
-
 try:
     GROQ_API_KEY = st.secrets.get(
         "GROQ_API_KEY",
@@ -25,25 +20,13 @@ if not GROQ_API_KEY:
         "Add it to your local .env file or Streamlit Cloud Secrets."
     )
 
-# --------------------------------------------------
-# MODEL CONFIGURATION
-# --------------------------------------------------
-
 MODEL = "openai/gpt-oss-120b"
-
-# --------------------------------------------------
-# RESPONSE SETTINGS
-# --------------------------------------------------
 
 TEMPERATURE = 0.7
 
 MAX_COMPLETION_TOKENS = 1024
 
 MAX_TOOL_ITERATIONS = 2
-
-# --------------------------------------------------
-# ANI ✦ SYSTEM PROMPT
-# --------------------------------------------------
 
 SYSTEM_PROMPT = """
 You are ANI ✦, a friendly, intelligent, and helpful AI assistant.
