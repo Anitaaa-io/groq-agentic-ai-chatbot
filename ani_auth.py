@@ -18,10 +18,6 @@ REFRESH_COOKIE = "ani_refresh_token"
 COOKIE_MANAGER_KEY = "ani_cookie_manager"
 
 
-# =========================================================
-# SETTINGS
-# =========================================================
-
 def get_setting(name):
     try:
         value = st.secrets.get(name)
@@ -32,10 +28,6 @@ def get_setting(name):
 
     return os.getenv(name, "").strip()
 
-
-# =========================================================
-# TOKEN ENCRYPTION
-# =========================================================
 
 cookie_password = get_setting("COOKIE_PASSWORD")
 
@@ -69,9 +61,7 @@ def decrypt_token(token):
         return None
 
 
-# =========================================================
-# COOKIE MANAGER
-# =========================================================
+
 
 cookie_manager = stx.CookieManager(key=COOKIE_MANAGER_KEY)
 
@@ -139,9 +129,6 @@ def clear_auth_cookies():
         pass
 
 
-# =========================================================
-# SESSION HELPERS
-# =========================================================
 
 def set_session_state(session, user):
     st.session_state["supabase_access_token"] = (
@@ -189,10 +176,6 @@ def clear_session_state():
     for key in keys:
         st.session_state.pop(key, None)
 
-
-# =========================================================
-# SUPABASE CLIENT AND SESSION RESTORE
-# =========================================================
 
 def get_supabase_client():
 
@@ -251,9 +234,7 @@ def get_supabase_client():
     return client
 
 
-# =========================================================
-# LOGOUT
-# =========================================================
+
 
 def sign_out():
 
@@ -271,9 +252,6 @@ def sign_out():
     st.rerun()
 
 
-# =========================================================
-# LOGIN PAGE UI
-# =========================================================
 
 def render_login_page(client):
 
@@ -299,9 +277,7 @@ def render_login_page(client):
             ["Log in", "Create account"]
         )
 
-        # =================================================
-        # LOGIN
-        # =================================================
+       
 
         with tab_login:
 
@@ -362,9 +338,7 @@ def render_login_page(client):
                             f"Login failed: {str(error)}"
                         )
 
-        # =================================================
-        # SIGNUP
-        # =================================================
+        
 
         with tab_signup:
 
@@ -451,9 +425,6 @@ def render_login_page(client):
     return None
 
 
-# =========================================================
-# AUTHENTICATION GATE
-# =========================================================
 
 def render_auth_gate():
 
