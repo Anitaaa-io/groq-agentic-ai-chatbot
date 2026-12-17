@@ -15,10 +15,6 @@ from config import GROQ_API_KEY, MODEL
 from tools import TOOLS, AVAILABLE_FUNCTIONS
 
 
-# =========================================================
-# LOGGING AND CLIENT
-# =========================================================
-
 logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
@@ -28,10 +24,6 @@ client = Groq(
     timeout=60.0
 )
 
-
-# =========================================================
-# ANI SYSTEM PROMPT
-# =========================================================
 
 ANI_SYSTEM_PROMPT = """
 You are ANI ✦, a friendly, intelligent, and helpful AI assistant.
@@ -66,10 +58,6 @@ RESPONSE STYLE:
 """
 
 
-# =========================================================
-# ONLY ALLOW ANI TOOLS
-# =========================================================
-
 ALLOWED_TOOL_NAMES = {
     "calculator",
     "get_current_datetime"
@@ -86,10 +74,6 @@ AVAILABLE_ANI_TOOLS = {
     if name in ALLOWED_TOOL_NAMES
 }
 
-
-# =========================================================
-# INDIA DATETIME
-# =========================================================
 
 def get_current_datetime():
     """Return current date and time in India Standard Time."""
@@ -108,11 +92,6 @@ def get_current_datetime():
 
 # Ensure datetime tool always uses IST.
 AVAILABLE_ANI_TOOLS["get_current_datetime"] = get_current_datetime
-
-
-# =========================================================
-# TOOL DETECTION
-# =========================================================
 
 TIME_PATTERNS = [
     r"\bwhat time is it\b",
@@ -245,9 +224,6 @@ def get_request_tools(history):
     return None
 
 
-# =========================================================
-# MESSAGE BUILDER
-# =========================================================
 
 def build_messages(history):
 
@@ -278,10 +254,6 @@ def build_messages(history):
     return messages
 
 
-# =========================================================
-# TOOL EVENT CALLBACK
-# =========================================================
-
 def notify_tool_event(callback, event):
 
     if callback is None:
@@ -293,10 +265,6 @@ def notify_tool_event(callback, event):
     except Exception:
         logger.exception("Tool event callback failed")
 
-
-# =========================================================
-# DIRECT DATETIME RESPONSE
-# =========================================================
 
 def generate_time_response(tool_callback=None):
     """Generate an accurate India time response."""
@@ -326,9 +294,6 @@ def generate_time_response(tool_callback=None):
     )
 
 
-# =========================================================
-# TOOL EXECUTION
-# =========================================================
 
 def execute_tool(tool_name, arguments):
     """Execute only tools allowed for ANI."""
@@ -372,9 +337,6 @@ def execute_tool(tool_name, arguments):
         }
 
 
-# =========================================================
-# TOOL CALL PROCESSING
-# =========================================================
 
 def process_tool_calls(
     response_message,
@@ -443,10 +405,6 @@ def process_tool_calls(
     return messages
 
 
-# =========================================================
-# ERROR HANDLING
-# =========================================================
-
 def friendly_error(error):
 
     error_text = str(error).lower()
@@ -477,9 +435,6 @@ def friendly_error(error):
     )
 
 
-# =========================================================
-# STREAMING RESPONSE
-# =========================================================
 
 def generate_streaming_response(
     history,
@@ -616,9 +571,6 @@ def generate_streaming_response(
             yield friendly_error(error)
 
 
-# =========================================================
-# NON-STREAMING RESPONSE
-# =========================================================
 
 def generate_agent_response(
     history,
@@ -684,10 +636,6 @@ def generate_agent_response(
         return friendly_error(error)
 
 
-# =========================================================
-# COMPATIBILITY FUNCTION
-# =========================================================
-
 def generate_response(
     history,
     temperature=0.7,
@@ -702,9 +650,6 @@ def generate_response(
     )
 
 
-# =========================================================
-# TERMINAL TEST
-# =========================================================
 
 if __name__ == "__main__":
 
