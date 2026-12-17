@@ -14,11 +14,6 @@ from urllib.error import URLError, HTTPError
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ANI.Tools")
 
-
-# =========================================================
-# SAFE CALCULATOR
-# =========================================================
-
 _ALLOWED_OPERATORS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -111,10 +106,6 @@ def calculator(expression: str):
         return "Error: Unable to calculate this expression."
 
 
-# =========================================================
-# DATE AND TIME
-# =========================================================
-
 def get_current_datetime():
     now = datetime.now().astimezone()
 
@@ -124,10 +115,6 @@ def get_current_datetime():
         f"ISO timestamp: {now.isoformat()}"
     )
 
-
-# =========================================================
-# URL CLEANING
-# =========================================================
 
 _TRACKING_PARAMETERS = {
     "fbclid", "gclid", "dclid", "msclkid",
@@ -166,10 +153,6 @@ def clean_url(url):
     except Exception:
         return None
 
-
-# =========================================================
-# SOURCE CLASSIFICATION
-# =========================================================
 
 ACADEMIC_DOMAINS = {
     "arxiv.org", "nature.com", "science.org", "cell.com",
@@ -249,10 +232,6 @@ def classify_source(url):
     return "General web source", 2
 
 
-# =========================================================
-# SEARCH RELEVANCE
-# =========================================================
-
 _STOP_WORDS = {
     "the", "and", "for", "with", "from", "that", "this",
     "what", "when", "where", "which", "who", "how",
@@ -317,10 +296,6 @@ def process_search_results(search_results, query):
 
     return results
 
-
-# =========================================================
-# WEBPAGE TEXT EXTRACTION
-# =========================================================
 
 class PageTextParser(HTMLParser):
 
@@ -439,9 +414,6 @@ def fetch_page(url):
         }
 
 
-# =========================================================
-# WEB SEARCH WITH SOURCE CONTENT
-# =========================================================
 
 def web_search(query: str):
 
@@ -550,9 +522,6 @@ def web_search(query: str):
         }, ensure_ascii=False)
 
 
-# =========================================================
-# GROQ TOOL DEFINITIONS
-# =========================================================
 
 TOOLS = [
     {
