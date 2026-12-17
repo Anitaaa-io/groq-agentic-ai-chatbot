@@ -8,10 +8,6 @@ from pathlib import Path
 
 from fastembed import TextEmbedding
 
-# =========================================================
-# CONFIGURATION
-# =========================================================
-
 DB_PATH = Path(__file__).parent / "ani_documents.db"
 
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
@@ -21,9 +17,6 @@ CHUNK_OVERLAP = 150
 
 _embedding_model = None
 
-# =========================================================
-# EMBEDDING MODEL
-# =========================================================
 
 def get_embedding_model():
     global _embedding_model
@@ -44,9 +37,7 @@ def generate_embedding(text):
 
     return embedding.tolist()
 
-# =========================================================
-# DATABASE
-# =========================================================
+
 
 def get_connection():
     connection = sqlite3.connect(DB_PATH)
@@ -85,9 +76,6 @@ def init_document_db():
             ON document_chunks(document_id)
         """)
 
-# =========================================================
-# TEXT CHUNKING
-# =========================================================
 
 def split_text(text, chunk_size=CHUNK_SIZE,
                overlap=CHUNK_OVERLAP):
@@ -142,9 +130,6 @@ def prepare_chunks(pages):
 
     return prepared
 
-# =========================================================
-# DOCUMENT STORAGE
-# =========================================================
 
 def add_document(filename, pages):
 
@@ -236,9 +221,6 @@ def add_document(filename, pages):
         "chunks": len(chunks),
     }
 
-# =========================================================
-# SEMANTIC SEARCH
-# =========================================================
 
 def cosine_similarity(vector_a, vector_b):
 
@@ -309,9 +291,6 @@ def search_documents(query, limit=5):
 
     return results[:limit]
 
-# =========================================================
-# DOCUMENT MANAGEMENT
-# =========================================================
 
 def list_documents():
 
@@ -361,9 +340,5 @@ def clear_documents():
         connection.execute(
             "DELETE FROM documents"
         )
-
-# =========================================================
-# INITIALIZE
-# =========================================================
 
 init_document_db()
